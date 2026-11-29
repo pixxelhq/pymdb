@@ -64,6 +64,10 @@ class System:
     def header(self) -> Header | None:
         return self._header
 
+    @header.setter
+    def header(self, header: Header | None) -> None:
+        self._header = header
+
     @property
     def root(self) -> System:
         """
@@ -334,6 +338,7 @@ class Subsystem(System):
         short_description: str | None = None,
         long_description: str | None = None,
         extra: Mapping[str, str] | None = None,
+        header: Header | None = None,
     ):
         super().__init__(
             name=name,
@@ -341,6 +346,7 @@ class Subsystem(System):
             short_description=short_description,
             long_description=long_description,
             extra=extra,
+            header=header,
         )
 
         self.system: System = system
