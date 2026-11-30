@@ -2291,7 +2291,7 @@ class XTCEGenerator:
 
         extra = dict(container.extra)
         if container.hint_partition:
-            extra["Yamcs"] = "UseAsArchivingPartition"
+            extra["Yamcs"] = "UseAsPacketName"
 
         if extra:
             self.add_ancillary_data(el, extra)
