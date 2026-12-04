@@ -3,7 +3,7 @@ from yamcs.pymdb import pus
 
 spacecraft = Y.System(
     "RVM",
-    extra={"apids": '{"Time": "0", "PUS": "1"}'},
+    extra={"mission_apids": '{"Time": "0", "PUS": "1"}'},
 )
 pus_header = pus.add_pus_header(
     spacecraft,

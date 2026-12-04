@@ -36,7 +36,7 @@ class CcsdsHeader(NamedTuple):
 
 
 def add_ccsds_header(system: System) -> CcsdsHeader:
-    apids: dict[str, str] = json.loads(system.extra.get("apids"))
+    apids: dict[str, str] = json.loads(system.extra.get("mission_apids"))
 
     tm_version_member = IntegerMember(
         name="version",

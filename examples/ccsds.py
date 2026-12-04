@@ -3,7 +3,7 @@ from yamcs.pymdb import ccsds
 
 spacecraft = Y.System(
     "Spacecraft",
-    extra={"apids": '{"Project": "101"}'},
+    extra={"mission_apids": '{"Project": "101"}'},
 )
 ccsds_header = ccsds.add_ccsds_header(spacecraft)
 

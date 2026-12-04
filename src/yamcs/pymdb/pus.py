@@ -128,7 +128,7 @@ def add_pus_header(
     ccsds_header_bits = ccsds_header.tm_container.bits
     assert ccsds_header_bits is not None
 
-    apids: dict[str, str] = json.loads(system.extra.get("apids"))
+    apids: dict[str, str] = json.loads(system.extra.get("mission_apids"))
 
     pus_tm_version = IntegerParameter(
         system=system,

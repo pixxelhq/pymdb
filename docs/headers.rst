@@ -63,7 +63,7 @@ CCSDS Space Packets
 .. index:: CcsdsHeader
 
 ``ccsds.add_ccsds_header(system)`` models the 6-byte primary header of
-CCSDS 133.0-B-1. The system must provide an ``apids`` item in ``extra``.
+CCSDS 133.0-B-1. The system must provide a ``mission_apids`` item in ``extra``.
 Its value is a JSON object mapping display names to numeric APID strings.
 The helper uses this mapping for telemetry and command enumerations. It
 returns a ``CcsdsHeader`` named tuple with:
@@ -94,7 +94,7 @@ Telemetry packets extend ``tm_container`` and identify themselves by APID
 
    spacecraft = Y.System(
        "Spacecraft",
-       extra={"apids": '{"EPS Housekeeping": "101"}'},
+       extra={"mission_apids": '{"EPS Housekeeping": "101"}'},
    )
    header = ccsds.add_ccsds_header(spacecraft)
 
@@ -149,7 +149,7 @@ PUS packets
 
 ``pus.add_pus_header(system, cuctime_fields, tco_service=None)`` layers PUS telemetry and
 telecommand secondary headers on top of the CCSDS helper. It therefore
-uses the same JSON ``apids`` configuration. Reserve APID 0 for the time
+uses the same JSON ``mission_apids`` configuration. Reserve APID 0 for the time
 packet; the remaining APIDs are treated as ordinary PUS packets.
 
 ``cuctime_fields`` is a ``pus.CucTime`` with the epoch and implicit CUC
@@ -161,7 +161,7 @@ P-field passed to Yamcs's binary time decoder:
 
    spacecraft = Y.System(
        "Spacecraft",
-       extra={"apids": '{"Time": "0", "PUS": "1"}'},
+       extra={"mission_apids": '{"Time": "0", "PUS": "1"}'},
    )
    pus_header = pus.add_pus_header(
        spacecraft,
