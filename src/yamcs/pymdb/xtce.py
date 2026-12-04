@@ -169,6 +169,37 @@ def _to_isoduration(seconds: float):
     return "P" + (str(d) + "D" if d else "") + sep + (t if seconds else "T0S")
 
 
+def _notes_as_cdata(document: minidom.Document) -> None:
+    """
+    Write the text of header notes as CDATA sections.
+
+    A note may hold structured text full of quotes, and the serializer turns every quote in a
+    text node into an entity reference. Parsers cap entity references per document (the JDK
+    stops at 100,000 since Java 24), so a few thousand notes made a file unreadable. CDATA
+    carries the same text with no references at all.
+    """
+    for note in document.getElementsByTagName("Note"):
+        text = "".join(child.data for child in note.childNodes if child.nodeType == child.TEXT_NODE)
+        if not text:
+            continue
+        while note.firstChild is not None:
+            note.removeChild(note.firstChild)
+        # "]]>" cannot appear inside a CDATA section: end the section inside it and start another.
+        for part in text.replace("]]>", "]]\x00>").split("\x00"):
+            note.appendChild(document.createCDATASection(part))
+
+# TimeAssociation units: the XTCE 1.2 names and what XTCE 1.3 calls them.
+_TIME_UNITS_1_3 = {
+    "si_nanosecond": "nanoseconds",
+    "si_microsecond": "microseconds",
+    "si_millsecond": "milliseconds",
+    "si_second": "seconds",
+    "minute": "minutes",
+    "day": "days",
+    "julianYear": "years",
+}
+
+
 class XTCEGenerator:
     def __init__(
         self,
@@ -208,6 +239,7 @@ class XTCEGenerator:
         )
         xtce = ET.tostring(el, encoding="unicode")
         xtce_dom = minidom.parseString(xtce)
+        _notes_as_cdata(xtce_dom)
 
         top_comment = self.top_comment
         if top_comment is True:
@@ -2259,7 +2291,7 @@ class XTCEGenerator:
 
         extra = dict(container.extra)
         if container.hint_partition:
-            extra["Yamcs"] = "UseAsArchivingPartition"
+            extra["Yamcs"] = "UseAsPacketName"
 
         if extra:
             self.add_ancillary_data(el, extra)
@@ -2589,7 +2621,9 @@ class XTCEGenerator:
             time_association.use_calibrated_value
         )
         el.attrib["interpolateTime"] = _to_xml_value(time_association.interpolate_time)
-        el.attrib["unit"] = time_association.unit.value
+        unit = time_association.unit.value
+        # XTCE 1.3 renamed the time units; a 1.2 name in a 1.3 document does not validate.
+        el.attrib["unit"] = _TIME_UNITS_1_3[unit] if self.is_1_3() else unit
 
         if time_association.offset is not None:
             el.attrib["offset"] = str(time_association.offset)
@@ -2739,15 +2773,22 @@ class XTCEGenerator:
         if date:
             header_el.attrib["date"] = date
 
-        if history_list:
-            history_set_el = ET.SubElement(header_el, "HistorySet")
-            for history in history_list:
-                ET.SubElement(history_set_el, "History").text = str(history)
-
+        # The XTCE schema fixes the order of the children: AuthorSet, NoteSet, HistorySet.
         if author_list:
             author_set_el = ET.SubElement(header_el, "AuthorSet")
             for author in author_list:
                 ET.SubElement(author_set_el, "Author").text = author
+
+        note_list: list[str] = header.get_note_list()
+        if note_list:
+            note_set_el = ET.SubElement(header_el, "NoteSet")
+            for note in note_list:
+                ET.SubElement(note_set_el, "Note").text = note
+
+        if history_list:
+            history_set_el = ET.SubElement(header_el, "HistorySet")
+            for history in history_list:
+                ET.SubElement(history_set_el, "History").text = str(history)
 
     def generate_space_system(
         self,
@@ -2784,14 +2825,15 @@ class XTCEGenerator:
         if system.long_description:
             ET.SubElement(el, "LongDescription").text = system.long_description
 
-        if system.header:
-            self.add_header(el, system.header)
-
         if system.aliases:
             self.add_aliases(el, system.aliases)
 
         if system.extra:
             self.add_ancillary_data(el, system.extra)
+
+        # The schema places the Header after the name, description, aliases and ancillary data.
+        if system.header:
+            self.add_header(el, system.header)
 
         self.add_telemetry_metadata(el, system)
         self.add_command_metadata(el, system)

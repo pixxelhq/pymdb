@@ -87,6 +87,7 @@ class Header:
         "_date",
         "_history_list",
         "_author_list",
+        "_note_list",
         "_validation_status",
         "_classification",
         "_classification_instructions",
@@ -97,6 +98,7 @@ class Header:
         self._date: str | None = None
         self._history_list: list[History] = []
         self._author_list: list[str] = []
+        self._note_list: list[str] = []
         self._classification: str = "NotClassified"
         self._classification_instructions: str | None = None
 
@@ -164,6 +166,19 @@ class Header:
 
     def add_author(self, author: str) -> None:
         self._author_list.append(author)
+
+    def get_note_list(self) -> list[str]:
+        return self._note_list
+
+    def add_note(self, note: str) -> None:
+        """
+        Add a free-text note, exported as one ``Note`` of the header's
+        ``NoteSet``. XTCE gives a note no structure: any convention inside
+        the text is between the producer and the reader of the file.
+        """
+        if note is None or not str(note).strip():
+            raise ValueError("A note can not be empty")
+        self._note_list.append(str(note))
 
     def __str__(self) -> str:
         return f"version: {self._version}, date: {self._date}"

@@ -12,8 +12,8 @@ XTCE document headers
 A ``System`` may carry an XTCE ``Header`` with document-level metadata.
 ``validation_status`` is mandatory and accepts either a
 ``ValidationStatus`` enum member or its XTCE string value. Version, date,
-classification, classification instructions, authors and version history
-are optional:
+classification, classification instructions, authors, notes and version
+history are optional:
 
 .. code-block:: python
 
@@ -22,11 +22,19 @@ are optional:
    metadata.set_date("2026-10-09")
    metadata.set_classification("NotClassified")
    metadata.add_author("Flight Software Team")
+   metadata.add_note("Thermal limits reviewed against ICD issue 4")
    metadata.add_history(
        Y.History("1.0", date="2026-10-09", message="Initial release")
    )
 
    spacecraft = Y.System("Spacecraft", header=metadata)
+
+Authors, notes and history are exported as ``AuthorSet``, ``NoteSet`` and
+``HistorySet``, in the order the XTCE schema requires. A note is free text:
+XTCE gives it no structure, so any convention inside it (for example one
+note per change, in a format a tool parses) is between whoever writes the
+file and whoever reads it. Subsystems may carry their own header, scoped to
+their own content.
 
 
 Packet protocol helpers
