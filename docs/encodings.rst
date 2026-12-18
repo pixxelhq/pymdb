@@ -193,5 +193,93 @@ seconds since the parameter's reference epoch::
 ``BinaryTimeEncoding`` represents time carried as an arbitrary binary
 field, such as CCSDS CUC. Supply an ``UnnamedAlgorithm`` decoder for
 telemetry, an encoder for commands, or both. ``bits`` and ``length_bits``
-have the same meaning as on ``BinaryEncoding``. The PUS helper in
-:doc:`headers` uses a Yamcs CUC decoder this way.
+have the same meaning as on ``BinaryEncoding``. For CUC times, the
+``onboard_time`` module below builds these encodings; the PUS helper in
+:doc:`headers` uses it for the packet time.
+
+
+.. _onboard-time:
+
+On-board CUC times
+------------------
+
+.. index:: CucTime
+.. index:: CucTimeCodec
+
+The ``yamcs.pymdb.onboard_time`` module builds ``BinaryTimeEncoding`` values
+for times in the CCSDS Unsegmented time Code (CUC, CCSDS 301.0-B-4). They use
+the Yamcs classes ``org.yamcs.algo.TimeBinaryDecoder`` for telemetry and
+``org.yamcs.algo.TimeBinaryEncoder`` for telecommands, which convert between
+the on-board time and Yamcs time themselves. A ``CucTimeCodec`` combines:
+
+``cuc``
+    A ``CucTime``: the epoch, the first P-field octet ``pfield`` and, for an
+    extended P-field, the second octet ``pfield_contd``. The epoch is an
+    ``Epoch`` or a ``CustomEpoch`` (see :doc:`parameters`).
+
+``explicit_pfield``
+    ``False`` (default) if the P-field is implicit and not transmitted;
+    ``True`` if the P-field octet(s) precede the time value. ECSS-E-ST-70-41C
+    clause 7.3.10, Table 7-10, allows both (PFC 0: explicit, PFC 3 to 46:
+    implicit).
+
+``tco_service``
+    Optional name of a Yamcs time correlation service. When set, Yamcs
+    converts the raw on-board count with that service instead of the epoch.
+
+.. code-block:: python
+
+   from yamcs.pymdb import onboard_time
+
+   codec = onboard_time.CucTimeCodec(
+       onboard_time.CucTime(epoch=Y.Epoch.TAI, pfield=0x2E),
+       explicit_pfield=True,
+       tco_service="tco0",
+   )
+
+   # Telemetry: decoded with TimeBinaryDecoder
+   Y.AbsoluteTimeParameter(
+       system=obc,
+       name="event_time",
+       encoding=codec.parameter_encoding(),
+   )
+
+   # Telecommand: encoded with TimeBinaryEncoder
+   Y.AbsoluteTimeArgument(
+       name="execution_time",
+       encoding=codec.argument_encoding(),
+   )
+
+Leave such parameters and arguments without a ``reference``: Yamcs refuses a
+reference time when the raw value is already a time.
+
+``codec.bits`` is the width of the field in the packet, P-field included when
+it is explicit. ``codec.decoder_config()`` and ``codec.encoder_config()``
+return the configuration passed to Yamcs:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Key
+     - Meaning
+   * - ``type``
+     - Always ``CUC``
+   * - ``epoch``
+     - ``GPS``, ``J2000``, ``TAI``, ``UNIX``, or ``CUSTOM`` for a
+       ``CustomEpoch``
+   * - ``epochUTC``, ``timeIncludesLeapSeconds``
+     - The ``CustomEpoch`` instant and leap-second setting
+   * - ``pField``, ``pFieldCont``
+     - The P-field octets. The decoder gets them only for an implicit P-field;
+       with an explicit P-field it reads them from each packet. The encoder
+       always gets them.
+   * - ``expectedPField``, ``expectedPFieldCont``
+     - Decoder only, for an explicit P-field: the declared P-field octets.
+       The decoder compares the P-field of each packet with them and rejects
+       a packet whose P-field differs. An older Yamcs ignores these keys and
+       decodes without the check.
+   * - ``implicitPField``
+     - Encoder only: ``false`` to write the P-field before the time value
+   * - ``tcoService``
+     - The time correlation service, when set

@@ -54,6 +54,7 @@ from yamcs.pymdb.datatypes import (
     BooleanDataType,
     BooleanMember,
     Choices,
+    CustomEpoch,
     DataType,
     EnumeratedDataType,
     EnumeratedMember,
@@ -1476,10 +1477,23 @@ class XTCEGenerator:
     def add_absolute_time_reference(
         self,
         parent: ET.Element,
-        reference: Epoch | datetime | Parameter | ParameterMember | str,
+        reference: Epoch | CustomEpoch | datetime | Parameter | ParameterMember | str,
         system: System,
     ):
-        if isinstance(reference, Epoch):
+        if isinstance(reference, CustomEpoch):
+            # XTCE 1.2 EpochType accepts an xs:dateTime, but has no way to say
+            # that the count excludes leap seconds. Yamcs adds the offset to
+            # the dateTime instant, which counts them.
+            if not reference.includes_leap_seconds:
+                raise ExportError(
+                    f"Epoch {reference.utc_text} excludes leap seconds, which "
+                    "an XTCE ReferenceTime cannot express. Use Epoch.UNIX with "
+                    "an encoding offset, or a BinaryTimeEncoding built by "
+                    "yamcs.pymdb.onboard_time, which carries the setting to Yamcs."
+                )
+            epoch_el = ET.SubElement(parent, "Epoch")
+            epoch_el.text = reference.utc_text
+        elif isinstance(reference, Epoch):
             epoch_el = ET.SubElement(parent, "Epoch")
             if reference == Epoch.GPS:
                 epoch_el.text = "GPS"

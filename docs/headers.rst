@@ -147,13 +147,29 @@ PUS packets
 .. index:: PusHeader
 .. index:: CucTime
 
-``pus.add_pus_header(system, cuctime_fields, tco_service=None)`` layers PUS telemetry and
-telecommand secondary headers on top of the CCSDS helper. It therefore
-uses the same JSON ``mission_apids`` configuration. Reserve APID 0 for the time
-packet; the remaining APIDs are treated as ordinary PUS packets.
+``pus.add_pus_header(system, cuctime_fields, *, explicit_pfield=False,
+tm_spare_bits=0, tc_spare_bits=0)`` layers the PUS
+telemetry and telecommand secondary headers (ECSS-E-ST-70-41C clauses
+7.4.3.1 and 7.4.4.1) on top of the CCSDS helper. It therefore uses the same
+JSON ``mission_apids`` configuration. Reserve APID 0 for the spacecraft time
+packets and label it ``Time`` (``pus.TIME_APID``): the time packet container
+is selected by that label, whatever other names the configuration uses. The
+remaining APIDs are treated as ordinary PUS packets. ``add_pus_header``
+raises ``ValueError``, before it adds anything to the system, when
+``mission_apids`` does not map ``Time`` to APID 0 or maps another label to
+APID 0: Yamcs would accept the configuration, but the time packet container
+would never match.
 
-``cuctime_fields`` is a ``pus.CucTime`` with the epoch and implicit CUC
-P-field passed to Yamcs's binary time decoder:
+.. note::
+
+   Earlier versions selected the time packet by whatever label APID 0 had,
+   and fell back to ``Time`` when there was none. A configuration that labels
+   APID 0 otherwise, for example ``{"Clock": "0"}``, must rename it to
+   ``Time``.
+
+``cuctime_fields`` is a ``CucTime`` with the epoch and CUC P-field of the
+packet time. ``CucTime`` lives in :ref:`yamcs.pymdb.onboard_time
+<onboard-time>` and is also importable from ``yamcs.pymdb.pus``:
 
 .. code-block:: python
 
@@ -171,9 +187,21 @@ P-field passed to Yamcs's binary time decoder:
 The returned ``PusHeader`` exposes the underlying CCSDS header, decoded
 onboard CUC time, telemetry service fields and container, command
 acknowledgement-flag members, command service arguments and the abstract
-PUS command. It also retains the supplied ``CucTime`` object as
-``pus_header.cuctime_fields`` so service adapters can reuse its ``pfield``,
-optional ``pfield_contd``, and ``epoch`` without separate arguments or defaults.
+PUS command. It also keeps:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Field
+     - Contents
+   * - ``cuctime_fields``
+     - The ``CucTime`` passed in
+   * - ``time_codec``
+     - The ``CucTimeCodec`` of the packet time, without a time correlation
+       service
+   * - ``tm_spare_bits``, ``tc_spare_bits``
+     - Widths of the TM and TC spare fields
 
 For an extended CUC format, set the first octet's extension bit and supply the
 extension octet through ``CucTime.pfield_contd``:
@@ -189,10 +217,12 @@ extension octet through ``CucTime.pfield_contd``:
    assert cuctime_fields.bits == 56
 
 The extension adds basic bytes from bits 6–5 and fractional bytes from bits
-4–2. Neither p-field octet is transmitted as part of the time value. The
-generated Yamcs configuration uses the runtime key ``pFieldCont``. Header
-members, decoder width, container sizes, and overlay offsets all follow the
-derived layout. A zero-fraction layout omits the raw ``fractional_time`` member.
+4–2. The generated Yamcs configuration gives the second octet as
+``pFieldCont`` to the encoder and, for an implicit P-field, to the decoder.
+For an explicit P-field the decoder gets ``expectedPFieldCont`` instead.
+Header members, decoder width, container sizes, and overlay offsets all follow
+the derived layout. A zero-fraction layout omits the raw ``fractional_time``
+member.
 
 An extended first octet requires an extension; an extension without that bit is
 rejected. Only one extension octet is supported, with its reserved low bits zero.
@@ -200,9 +230,100 @@ The current Yamcs-compatible profile supports up to six basic bytes, three
 fractional bytes, and eight total time-value bytes. Layouts beyond those limits
 raise ``ValueError`` instead of generating unsupported encodings.
 
-The optional keyword-only ``tco_service`` names a Yamcs time correlation service.
-It is stored as ``pus_header.tco_service`` and used by the header's CUC decoder
-and service adapters. When omitted or blank, times use the configured epoch.
+Implicit or explicit P-field
+----------------------------
+
+By default the P-field is implicit: it is agreed in advance and not
+transmitted (ECSS-E-ST-70-41C Table 7-10, PFC 3 to 46). With
+``explicit_pfield=True`` the P-field octet, or both octets of an extended
+P-field, precede the time value (PFC 0). This applies to the time in the TM
+secondary header and in the spacecraft time packets, which share the raw
+``absolute_time`` aggregate: it then starts with a ``pfield`` member (and
+``pfield_contd`` for an extended P-field). The decoder reads the P-field from
+each packet; container sizes and the ``onboard_cuctime`` overlay count the
+P-field octets.
+
+The decoder checks the P-field of each packet against the declared one
+(``expectedPField`` and ``expectedPFieldCont`` in its configuration). Yamcs
+rejects a packet whose P-field differs: it sends a warning event and stops
+decoding that packet, instead of reading the time, and every field after it,
+with another layout. An older Yamcs ignores the check keys and follows the
+P-field of each packet.
+
+Time correlation
+----------------
+
+The header decodes ``onboard_cuctime`` with the epoch only, never with a time
+correlation service: the header is shared by every node of a mission, while
+each onboard clock has its own correlation. Yamcs gives each link's packets
+their generation time through the packet preprocessor, which names its own
+time correlation service. For other time fields that need correlation, build
+a codec from the header's layout:
+
+.. code-block:: python
+
+   from yamcs.pymdb import onboard_time
+
+   codec = onboard_time.CucTimeCodec(
+       pus_header.cuctime_fields,
+       explicit_pfield=pus_header.time_codec.explicit_pfield,
+       tco_service="tco0",
+   )
+   Y.AbsoluteTimeParameter(
+       system=spacecraft,
+       name="release_time",
+       encoding=codec.parameter_encoding(),
+   )
+
+.. note::
+
+   ``add_pus_header`` no longer accepts ``tco_service`` and ``PusHeader`` no
+   longer has a ``tco_service`` field. Pass the service to a
+   ``CucTimeCodec`` instead, as above.
+
+Spare fields
+------------
+
+The presence and width of the spare field are declared per application
+process, separately for telemetry and telecommands (ECSS-E-ST-70-41C clauses
+7.4.3.1l and 7.4.4.1g). ``tm_spare_bits`` adds a ``spare_field`` binary
+parameter after the time in the TM secondary header. ``tc_spare_bits`` adds
+zero bits after the source ID in the abstract command. Both are whole octets
+and default to 0.
+
+To tailor the TC spare per command instead, for example as arguments in some
+subservices and zero bits in the others, pass ``tc_spare_bits=0`` so the
+abstract command ends after the source ID, and add the spare, at the width
+the mission declares, as the first entries of every command.
+``pus_header.tc_spare_bits`` is then 0, so keep that width yourself:
+
+.. code-block:: python
+
+   spare_bits = 32
+   pus_header = pus.add_pus_header(
+       spacecraft,
+       pus.CucTime(epoch=Y.Epoch.UNIX, pfield=46),
+       tm_spare_bits=32,
+   )
+   Y.Command(
+       system=spacecraft,
+       name="ping",
+       base=pus_header.pus_tc_command,
+       assignments={
+           pus_header.pus_tc_service_type.name: 17,
+           pus_header.pus_tc_subservice_type.name: 1,
+       },
+       entries=[
+           Y.FixedValueEntry(
+               name="spare",
+               binary=bytes(spare_bits // 8),
+               bits=spare_bits,
+           ),
+       ],
+   )
+
+The earlier ``spare_field_size`` parameter still works and sets both widths,
+but is deprecated, as is ``PusHeader.spare_field_size``.
 
 
 CubeSat Space Protocol
