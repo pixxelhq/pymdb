@@ -34,6 +34,10 @@ Parameters — :doc:`../parameters`
     Enum of standard time epochs (``GPS``, ``J2000``, ``TAI``, ``UNIX``)
     for absolute-time types.
 
+``CustomEpoch``
+    A mission-defined epoch: a UTC instant and whether the count from it
+    includes leap seconds.
+
 ``Choices``
     Type alias for enumeration states: a sequence of tuples, or a Python
     ``Enum`` class.
@@ -75,6 +79,11 @@ Encodings — :doc:`../encodings`
 
 ``IntegerTimeEncoding``, ``FloatTimeEncoding``, ``BinaryTimeEncoding``, ``TimeEncoding``
     Encodings for absolute times. ``TimeEncoding`` is their union.
+
+``onboard_time.CucTime``, ``onboard_time.CucTimeCodec``
+    CUC time layout and the Yamcs codec that decodes or encodes it, with
+    implicit or explicit P-field and an optional time correlation service
+    (module ``yamcs.pymdb.onboard_time``).
 
 ``IntegerEncodingScheme``, ``FloatEncodingScheme``
     Enums selecting the binary scheme (two's complement, IEEE 754, ...).
@@ -236,9 +245,9 @@ Packet headers — :doc:`../headers`
 ``ccsds.add_ccsds_header``, ``ccsds.CcsdsHeader``
     CCSDS Space Packet primary header (module ``yamcs.pymdb.ccsds``).
 
-``pus.add_pus_header``, ``pus.PusHeader``, ``pus.CucTime``
-    PUS secondary headers and CUC time configuration (module
-    ``yamcs.pymdb.pus``).
+``pus.add_pus_header``, ``pus.PusHeader``
+    PUS secondary headers (module ``yamcs.pymdb.pus``). ``pus.CucTime`` and
+    ``pus.CucTimeCodec`` are the ``onboard_time`` classes, re-exported.
 
 ``csp.add_csp_header``, ``csp.CspHeader``
     CubeSat Space Protocol header (module ``yamcs.pymdb.csp``).

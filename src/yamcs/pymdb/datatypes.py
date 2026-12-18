@@ -3,7 +3,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Generic, Literal, Type, TypeVar, Union
 
@@ -24,6 +24,54 @@ class Epoch(Enum):
     J2000 = auto()
     TAI = auto()
     UNIX = auto()
+
+
+@dataclass(frozen=True)
+class CustomEpoch:
+    """
+    A mission-defined epoch: the UTC instant a time count starts from, and
+    whether that count includes leap seconds.
+    """
+
+    utc: datetime
+    """
+    The epoch, in UTC. A ``datetime`` without a time zone is read as UTC.
+    Yamcs keeps milliseconds, so a finer epoch is refused.
+    """
+
+    includes_leap_seconds: bool = True
+    """
+    ``True`` if the count includes the leap seconds inserted since the epoch,
+    as TAI and GPS time do. ``False`` if it ignores them, as UNIX time does.
+    """
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.utc, datetime):
+            raise TypeError("CustomEpoch.utc must be a datetime")
+        if not isinstance(self.includes_leap_seconds, bool):
+            raise TypeError("CustomEpoch.includes_leap_seconds must be a bool")
+        if self.utc.microsecond % 1000:
+            raise ValueError(
+                "CustomEpoch.utc must be a whole number of milliseconds: "
+                "Yamcs keeps milliseconds only"
+            )
+
+    @property
+    def utc_text(self) -> str:
+        """
+        The epoch as ``YYYY-MM-DDThh:mm:ss[.sss]Z``. This is an XTCE
+        ``xs:dateTime`` and the form Yamcs parses for ``epochUTC``.
+        """
+        utc = self.utc
+        if utc.tzinfo is not None:
+            utc = utc.astimezone(timezone.utc)
+        text = (
+            f"{utc.year:04d}-{utc.month:02d}-{utc.day:02d}"
+            f"T{utc.hour:02d}:{utc.minute:02d}:{utc.second:02d}"
+        )
+        if utc.microsecond:
+            text += f".{utc.microsecond // 1000:03d}"
+        return text + "Z"
 
 
 Choices = Union[Sequence[Union[tuple[int, str], tuple[int, str, str]]], Type[Enum]]
@@ -119,6 +167,7 @@ class AbsoluteTimeDataType(DataType):
     def __init__(
         self,
         reference: Epoch
+        | CustomEpoch
         | datetime
         | AbsoluteTimeParameter
         | ParameterMember
@@ -139,7 +188,13 @@ class AbsoluteTimeDataType(DataType):
             encoding=encoding,
         )
         self.reference: (
-            Epoch | datetime | AbsoluteTimeParameter | ParameterMember | str | None
+            Epoch
+            | CustomEpoch
+            | datetime
+            | AbsoluteTimeParameter
+            | ParameterMember
+            | str
+            | None
         ) = reference
 
 
@@ -432,6 +487,7 @@ class AbsoluteTimeMember(Member[datetime], AbsoluteTimeDataType):
         self,
         name: str,
         reference: Epoch
+        | CustomEpoch
         | datetime
         | AbsoluteTimeParameter
         | ParameterMember

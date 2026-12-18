@@ -210,6 +210,7 @@ Time parameters
 ===============
 
 .. index:: Epoch
+.. index:: CustomEpoch
 .. index:: AbsoluteTimeParameter
 
 ``AbsoluteTimeParameter`` represents an instant in time. It requires a
@@ -217,7 +218,7 @@ Time parameters
 
 * an ``Epoch`` constant: ``Epoch.GPS``, ``Epoch.TAI``, ``Epoch.J2000`` or
   ``Epoch.UNIX``;
-* a specific ``datetime``, for mission-defined epochs;
+* a ``CustomEpoch`` or a specific ``datetime``, for mission-defined epochs;
 * another ``AbsoluteTimeParameter``, for times expressed relative to a
   dynamic reference.
 
@@ -232,6 +233,25 @@ Time parameters
 
 The scale and offset of the raw count are set on the time encoding — see
 :doc:`encodings`.
+
+A ``CustomEpoch`` is a UTC instant plus whether the count from it includes
+leap seconds. A ``datetime`` without a time zone is read as UTC, and the
+instant must be a whole number of milliseconds, which is what Yamcs keeps:
+
+.. code-block:: python
+
+   mission_epoch = Y.CustomEpoch(
+       datetime(2018, 1, 1, tzinfo=timezone.utc),
+       includes_leap_seconds=True,  # the default
+   )
+
+As an XTCE ``ReferenceTime``, a ``CustomEpoch`` is written as an
+``xs:dateTime`` ``Epoch``, which Yamcs counts with leap seconds. XTCE cannot
+say that a count ignores leap seconds, so exporting a ``CustomEpoch`` with
+``includes_leap_seconds=False`` as a reference raises ``ExportError``. Such
+an epoch works in the CUC codecs of :ref:`yamcs.pymdb.onboard_time
+<onboard-time>`, which pass the setting to Yamcs. Otherwise, use
+``Epoch.UNIX`` and put the epoch's UNIX time in the encoding's ``offset``.
 
 
 Aggregates: structured values

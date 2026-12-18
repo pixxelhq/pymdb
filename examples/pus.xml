@@ -1,9 +1,12 @@
 <?xml version="1.0" ?>
 <!--
 This file was generated with Yamcs PyMDB.
-See https://github.com/yamcs/pymdb
+See https://docs.yamcs.org/pymdb/
 -->
-<SpaceSystem xmlns="http://www.omg.org/spec/XTCE/20180204" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.omg.org/spec/XTCE/20180204 https://www.omg.org/spec/XTCE/20180204/SpaceSystem.xsd" name="jTYU">
+<SpaceSystem xmlns="http://www.omg.org/spec/XTCE/20180204" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.omg.org/spec/XTCE/20180204 https://www.omg.org/spec/XTCE/20180204/SpaceSystem.xsd" name="RVM">
+  <AncillaryDataSet>
+    <AncillaryData name="mission_apids">{&quot;Time&quot;: &quot;0&quot;, &quot;PUS&quot;: &quot;1&quot;}</AncillaryData>
+  </AncillaryDataSet>
   <TelemetryMetaData>
     <ParameterTypeSet>
       <AggregateParameterType name="absolute_time">
@@ -44,12 +47,16 @@ use a different convention where 0=core and 1=payload.
           <Enumeration value="1" label="TC"/>
         </EnumerationList>
       </EnumeratedParameterType>
-      <BooleanParameterType name="ccsds_packet_id__secondary_header" zeroStringValue="Not Present" oneStringValue="Present">
+      <BooleanParameterType name="ccsds_packet_id__secondary_header" zeroStringValue="NotPresent" oneStringValue="Present">
         <IntegerDataEncoding sizeInBits="1" encoding="unsigned"/>
       </BooleanParameterType>
-      <IntegerParameterType name="ccsds_packet_id__apid" signed="false" sizeInBits="32">
+      <EnumeratedParameterType name="ccsds_packet_id__apid">
         <IntegerDataEncoding sizeInBits="11" encoding="unsigned" byteOrder="mostSignificantByteFirst"/>
-      </IntegerParameterType>
+        <EnumerationList>
+          <Enumeration value="0" label="Time"/>
+          <Enumeration value="1" label="PUS"/>
+        </EnumerationList>
+      </EnumeratedParameterType>
       <IntegerParameterType name="ccsds_packet_length" signed="false" sizeInBits="32">
         <UnitSet>
           <Unit form="calibrated">Octets</Unit>
@@ -78,14 +85,10 @@ use a different convention where 0=core and 1=payload.
         <Encoding units="seconds">
           <BinaryDataEncoding>
             <SizeInBits>
-              <FixedValue>-1</FixedValue>
+              <FixedValue>48</FixedValue>
             </SizeInBits>
             <FromBinaryTransformAlgorithm name="Unnamed">
-              <AlgorithmText language="Java">org.yamcs.algo.TimeBinaryDecoder({
-                        type: CUC,
-                        epoch: Epoch.UNIX,
-                        implicitPField: 46
-                    })</AlgorithmText>
+              <AlgorithmText language="Java">org.yamcs.algo.TimeBinaryDecoder({&quot;type&quot;: &quot;CUC&quot;, &quot;epoch&quot;: &quot;UNIX&quot;, &quot;pField&quot;: 46})</AlgorithmText>
             </FromBinaryTransformAlgorithm>
           </BinaryDataEncoding>
         </Encoding>
@@ -114,7 +117,7 @@ use a different convention where 0=core and 1=payload.
       <IntegerParameterType name="pus_version" signed="false" sizeInBits="32">
         <IntegerDataEncoding sizeInBits="4" encoding="unsigned"/>
       </IntegerParameterType>
-      <IntegerParameterType name="time_exponential" signed="false" sizeInBits="32">
+      <IntegerParameterType name="rate_exponent" signed="false" sizeInBits="32">
         <IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
       </IntegerParameterType>
     </ParameterTypeSet>
@@ -149,7 +152,7 @@ use a different convention where 0=core and 1=payload.
       <Parameter name="pus_version" parameterTypeRef="pus_version">
         <ParameterProperties dataSource="telemetered" persistence="true"/>
       </Parameter>
-      <Parameter name="time_exponential" parameterTypeRef="time_exponential">
+      <Parameter name="rate_exponent" parameterTypeRef="rate_exponent">
         <ParameterProperties dataSource="telemetered" persistence="true"/>
       </Parameter>
     </ParameterSet>
@@ -187,7 +190,7 @@ The first 6 bytes of a Space Packet are known as the
       <SequenceContainer name="pus_space_packet" abstract="true">
         <BinaryEncoding>
           <SizeInBits>
-            <FixedValue>488</FixedValue>
+            <FixedValue>152</FixedValue>
           </SizeInBits>
         </BinaryEncoding>
         <EntryList>
@@ -227,7 +230,17 @@ The first 6 bytes of a Space Packet are known as the
             </LocationInContainerInBits>
           </ParameterRefEntry>
         </EntryList>
-        <BaseContainer containerRef="ccsds_space_packet"/>
+        <BaseContainer containerRef="ccsds_space_packet">
+          <RestrictionCriteria>
+            <BooleanExpression>
+              <Condition>
+                <ParameterInstanceRef parameterRef="ccsds_packet_id/apid" useCalibratedValue="true"/>
+                <ComparisonOperator>!=</ComparisonOperator>
+                <Value>Time</Value>
+              </Condition>
+            </BooleanExpression>
+          </RestrictionCriteria>
+        </BaseContainer>
       </SequenceContainer>
       <SequenceContainer name="pus_time_packet" abstract="false">
         <BinaryEncoding>
@@ -236,7 +249,7 @@ The first 6 bytes of a Space Packet are known as the
           </SizeInBits>
         </BinaryEncoding>
         <EntryList>
-          <ParameterRefEntry parameterRef="time_exponential">
+          <ParameterRefEntry parameterRef="rate_exponent">
             <LocationInContainerInBits referenceLocation="previousEntry">
               <FixedValue>0</FixedValue>
             </LocationInContainerInBits>
@@ -258,7 +271,7 @@ The first 6 bytes of a Space Packet are known as the
               <Condition>
                 <ParameterInstanceRef parameterRef="ccsds_packet_id/apid" useCalibratedValue="true"/>
                 <ComparisonOperator>==</ComparisonOperator>
-                <Value>0</Value>
+                <Value>Time</Value>
               </Condition>
             </BooleanExpression>
           </RestrictionCriteria>
@@ -268,51 +281,34 @@ The first 6 bytes of a Space Packet are known as the
   </TelemetryMetaData>
   <CommandMetaData>
     <ArgumentTypeSet>
-      <BinaryArgumentType name="Set_heater_mapping__index_0">
-        <BinaryDataEncoding>
-          <SizeInBits>
-            <FixedValue>16</FixedValue>
-          </SizeInBits>
-        </BinaryDataEncoding>
-      </BinaryArgumentType>
-      <BinaryArgumentType name="Set_heater_mapping__index_1">
-        <BinaryDataEncoding>
-          <SizeInBits>
-            <FixedValue>32</FixedValue>
-          </SizeInBits>
-        </BinaryDataEncoding>
-      </BinaryArgumentType>
-      <BinaryArgumentType name="Set_heater_mapping__index_2">
-        <BinaryDataEncoding>
-          <SizeInBits>
-            <FixedValue>8</FixedValue>
-          </SizeInBits>
-        </BinaryDataEncoding>
-      </BinaryArgumentType>
       <BooleanArgumentType name="ccsds_space_packet__ccsds_secondary_header" zeroStringValue="NotPresent" oneStringValue="Present">
         <IntegerDataEncoding sizeInBits="1" encoding="unsigned"/>
       </BooleanArgumentType>
-      <IntegerArgumentType name="ccsds_space_packet__ccsds_apid" signed="false" sizeInBits="32">
+      <EnumeratedArgumentType name="ccsds_space_packet__ccsds_apid">
         <IntegerDataEncoding sizeInBits="11" encoding="unsigned" byteOrder="mostSignificantByteFirst"/>
-      </IntegerArgumentType>
+        <EnumerationList>
+          <Enumeration value="0" label="Time"/>
+          <Enumeration value="1" label="PUS"/>
+        </EnumerationList>
+      </EnumeratedArgumentType>
       <AggregateArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags">
         <MemberList>
-          <Member name="pus_acceptance_flag" typeRef="pus_space_packet__pus_tc_acknowledgement_flags__pus_acceptance_flag"/>
-          <Member name="pus_start_exec_flag" typeRef="pus_space_packet__pus_tc_acknowledgement_flags__pus_start_exec_flag"/>
-          <Member name="pus_progress_exec_flag" typeRef="pus_space_packet__pus_tc_acknowledgement_flags__pus_progress_exec_flag"/>
           <Member name="pus_completion_flag" typeRef="pus_space_packet__pus_tc_acknowledgement_flags__pus_completion_flag"/>
+          <Member name="pus_progress_exec_flag" typeRef="pus_space_packet__pus_tc_acknowledgement_flags__pus_progress_exec_flag"/>
+          <Member name="pus_start_exec_flag" typeRef="pus_space_packet__pus_tc_acknowledgement_flags__pus_start_exec_flag"/>
+          <Member name="pus_acceptance_flag" typeRef="pus_space_packet__pus_tc_acknowledgement_flags__pus_acceptance_flag"/>
         </MemberList>
       </AggregateArgumentType>
-      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_acceptance_flag" zeroStringValue="NotPresent" oneStringValue="Present">
+      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_completion_flag" initialValue="Present" zeroStringValue="NotPresent" oneStringValue="Present">
         <IntegerDataEncoding sizeInBits="1" encoding="unsigned"/>
       </BooleanArgumentType>
-      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_start_exec_flag" zeroStringValue="NotPresent" oneStringValue="Present">
+      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_progress_exec_flag" initialValue="NotPresent" zeroStringValue="NotPresent" oneStringValue="Present">
         <IntegerDataEncoding sizeInBits="1" encoding="unsigned"/>
       </BooleanArgumentType>
-      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_progress_exec_flag" zeroStringValue="NotPresent" oneStringValue="Present">
+      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_start_exec_flag" initialValue="NotPresent" zeroStringValue="NotPresent" oneStringValue="Present">
         <IntegerDataEncoding sizeInBits="1" encoding="unsigned"/>
       </BooleanArgumentType>
-      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_completion_flag" zeroStringValue="NotPresent" oneStringValue="Present">
+      <BooleanArgumentType name="pus_space_packet__pus_tc_acknowledgement_flags__pus_acceptance_flag" initialValue="Present" zeroStringValue="NotPresent" oneStringValue="Present">
         <IntegerDataEncoding sizeInBits="1" encoding="unsigned"/>
       </BooleanArgumentType>
       <IntegerArgumentType name="pus_space_packet__pus_service_type" signed="false" sizeInBits="32">
@@ -326,87 +322,6 @@ The first 6 bytes of a Space Packet are known as the
       </IntegerArgumentType>
     </ArgumentTypeSet>
     <MetaCommandSet>
-      <MetaCommand name="Set_heater_mapping" abstract="false" shortDescription="PUS TC[6,1] command">
-        <BaseMetaCommand metaCommandRef="pus_space_packet">
-          <ArgumentAssignmentList>
-            <ArgumentAssignment argumentName="pus_service_type" argumentValue="6"/>
-            <ArgumentAssignment argumentName="pus_subservice_type" argumentValue="1"/>
-            <ArgumentAssignment argumentName="ccsds_apid" argumentValue="100"/>
-          </ArgumentAssignmentList>
-        </BaseMetaCommand>
-        <ArgumentList>
-          <Argument name="index_0" argumentTypeRef="Set_heater_mapping__index_0"/>
-          <Argument name="index_1" argumentTypeRef="Set_heater_mapping__index_1"/>
-          <Argument name="index_2" argumentTypeRef="Set_heater_mapping__index_2"/>
-        </ArgumentList>
-        <CommandContainer name="Set_heater_mapping">
-          <EntryList>
-            <FixedValueEntry binaryValue="0a" sizeInBits="8" name="memory_id">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <FixedValueEntry binaryValue="0a" sizeInBits="8" name="base_id">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <FixedValueEntry binaryValue="03" sizeInBits="8" name="n_count">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <FixedValueEntry binaryValue="0000" sizeInBits="16" name="offset">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <FixedValueEntry binaryValue="02" sizeInBits="8" name="length">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <ArgumentRefEntry argumentRef="index_0">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </ArgumentRefEntry>
-            <FixedValueEntry binaryValue="0002" sizeInBits="16" name="offset">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <FixedValueEntry binaryValue="04" sizeInBits="8" name="length">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <ArgumentRefEntry argumentRef="index_1">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </ArgumentRefEntry>
-            <FixedValueEntry binaryValue="0006" sizeInBits="16" name="offset">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <FixedValueEntry binaryValue="01" sizeInBits="8" name="length">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </FixedValueEntry>
-            <ArgumentRefEntry argumentRef="index_2">
-              <LocationInContainerInBits referenceLocation="previousEntry">
-                <FixedValue>0</FixedValue>
-              </LocationInContainerInBits>
-            </ArgumentRefEntry>
-          </EntryList>
-          <BaseContainer containerRef="pus_space_packet"/>
-        </CommandContainer>
-        <DefaultSignificance consequenceLevel="normal"/>
-        <VerifierSet/>
-      </MetaCommand>
       <MetaCommand name="ccsds_space_packet" abstract="true" shortDescription="CCSDS 133.0-B-1 Space Packet">
         <LongDescription>
 Represents a Space Packet as defined in CCSDS 133.0-B-1

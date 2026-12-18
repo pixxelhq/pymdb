@@ -13,6 +13,7 @@ from yamcs.pymdb.datatypes import (
     BinaryDataType,
     BooleanDataType,
     Choices,
+    CustomEpoch,
     DataType,
     EnumeratedDataType,
     Epoch,
@@ -175,6 +176,7 @@ class AbsoluteTimeParameter(Parameter[datetime], AbsoluteTimeDataType):
         system: System,
         name: str,
         reference: Epoch
+        | CustomEpoch
         | datetime
         | AbsoluteTimeParameter
         | ParameterMember

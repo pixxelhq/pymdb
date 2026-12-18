@@ -1,5 +1,12 @@
-from typing import NamedTuple
+"""
+PUS telemetry and telecommand secondary headers (ECSS-E-ST-70-41C clause 7.4).
+"""
+
+from __future__ import annotations
+
 import json
+import warnings
+from typing import NamedTuple
 
 from yamcs.pymdb.commands import (
     ArgumentEntry,
@@ -9,14 +16,13 @@ from yamcs.pymdb.commands import (
     AggregateArgument,
 )
 from yamcs.pymdb.containers import Container, ParameterEntry
-from yamcs.pymdb.datatypes import IntegerMember, Epoch, BooleanMember
+from yamcs.pymdb.datatypes import IntegerMember, BooleanMember
 from yamcs.pymdb.encodings import (
     uint1_t,
     uint16_t,
     uint4_t,
     uint8_t,
     IntegerEncoding,
-    BinaryTimeEncoding,
     BinaryEncoding,
 )
 from yamcs.pymdb.expressions import (
@@ -25,6 +31,7 @@ from yamcs.pymdb.expressions import (
     ArgumentMember,
     NeExpression,
 )
+from yamcs.pymdb.onboard_time import CucTime, CucTimeCodec
 from yamcs.pymdb.parameters import (
     AggregateParameter,
     IntegerParameter,
@@ -32,56 +39,24 @@ from yamcs.pymdb.parameters import (
     BinaryParameter,
 )
 from yamcs.pymdb.systems import System
-from yamcs.pymdb.algorithms import UnnamedJavaAlgorithm
 
 from .ccsds import CcsdsHeader, add_ccsds_header
 
+__all__ = [
+    "CucTime",
+    "CucTimeCodec",
+    "PUS_SECONDARY_HEADER_SIZE",
+    "PusHeader",
+    "TIME_APID",
+    "add_pus_header",
+]
 
 TIME_APID = "Time"
-PUS_SECONDARY_HEADER_SIZE = 7   # Size n bytes
 
-class CucTime(NamedTuple):
-    epoch: Epoch
-    pfield: int
-    pfield_contd: int | None = None
-
-    @property
-    def byte_sizes(self) -> tuple[int, int]:
-        """Return basic/fractional byte counts for the implicit CUC p-fields."""
-        if (
-            isinstance(self.pfield, bool)
-            or not isinstance(self.pfield, int)
-            or not 0 <= self.pfield <= 0xFF
-        ):
-            raise ValueError("pfield must be an integer between 0 and 255")
-
-        basic_bytes = 1 + ((self.pfield >> 2) & 0x03)
-        fractional_bytes = self.pfield & 0x03
-        if self.pfield & 0x80:
-            if (
-                isinstance(self.pfield_contd, bool)
-                or not isinstance(self.pfield_contd, int)
-                or not 0 <= self.pfield_contd <= 0x7F
-            ):
-                raise ValueError("An extended pfield requires pfield_contd between 0 and 127")
-            if self.pfield_contd & 0x03:
-                raise ValueError("The reserved low two bits of pfield_contd must be zero")
-            basic_bytes += (self.pfield_contd >> 5) & 0x03
-            fractional_bytes += (self.pfield_contd >> 2) & 0x07
-        elif self.pfield_contd is not None:
-            raise ValueError("pfield_contd requires the pfield extension bit")
-
-        if basic_bytes > 6 or fractional_bytes > 3 or basic_bytes + fractional_bytes > 8:
-            raise ValueError(
-                "CUC layout exceeds current Yamcs codec support: maximum 6 basic bytes, "
-                "3 fractional bytes and 8 total bytes"
-            )
-        return basic_bytes, fractional_bytes
-
-    @property
-    def bits(self) -> int:
-        """Number of time-value bits, excluding the implicit p-field octets."""
-        return 8 * sum(self.byte_sizes)
+# Octets of the TM packet secondary header before the time field: PUS version
+# and time reference status, message type ID, message type counter and
+# destination ID (ECSS-E-ST-70-41C clause 7.4.3.1b, Figure 7-7).
+PUS_SECONDARY_HEADER_SIZE = 7
 
 
 class PusHeader(NamedTuple):
@@ -103,32 +78,128 @@ class PusHeader(NamedTuple):
     pus_tc_command: Command
 
     cuctime_fields: CucTime
-    tco_service: str | None = None
-    spare_field_size: int = 0
+    """CUC layout and epoch of the packet time."""
+
+    time_codec: CucTimeCodec
+    """Codec of the packet time field. It has no time correlation service."""
+
+    tm_spare_bits: int = 0
+    """Width of the TM secondary header spare field."""
+
+    tc_spare_bits: int = 0
+    """Width of the TC secondary header spare field."""
+
+    @property
+    def spare_field_size(self) -> int:
+        """
+        Deprecated: use ``tm_spare_bits`` and ``tc_spare_bits``. Available only
+        while both have the same width.
+        """
+        warnings.warn(
+            "PusHeader.spare_field_size is deprecated. Use tm_spare_bits and "
+            "tc_spare_bits instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if self.tm_spare_bits != self.tc_spare_bits:
+            raise AttributeError(
+                "The TM and TC spare fields differ in width: use tm_spare_bits "
+                "and tc_spare_bits"
+            )
+        return self.tm_spare_bits
+
+
+def _check_spare_bits(name: str, value: int) -> None:
+    # The spare field is a fixed-size bit-string whose presence and size are
+    # declared per application process (ECSS-E-ST-70-41C clauses 7.4.3.1l
+    # and 7.4.4.1g). Here it is restricted to whole octets.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer number of bits")
+    if value < 0 or value % 8:
+        raise ValueError(f"{name} must be a non-negative multiple of 8 bits")
+
+
+def _check_time_apid(system: System) -> None:
+    # The time packet container is selected by the APID label TIME_APID,
+    # which must name APID 0. Yamcs does not check a comparison value against
+    # the APID enumeration, so any other mapping would give a time packet
+    # container that never matches, and time packets would be decoded as
+    # ordinary PUS packets.
+    apids = json.loads(system.extra.get("mission_apids"))
+    labels_on_apid_0 = []
+    for label, apid in apids.items():
+        if int(apid) == 0:
+            labels_on_apid_0.append(label)
+    if labels_on_apid_0 != [TIME_APID]:
+        raise ValueError(
+            f'mission_apids must map the label "{TIME_APID}" (pus.TIME_APID) to '
+            f"APID 0, and no other label; APID 0 has the labels {labels_on_apid_0}"
+        )
 
 
 def add_pus_header(
     system: System,
     cuctime_fields: CucTime,
     *,
-    tco_service: str | None = None,
-    spare_field_size: int = 0,
+    explicit_pfield: bool = False,
+    tm_spare_bits: int = 0,
+    tc_spare_bits: int = 0,
+    spare_field_size: int | None = None,
 ) -> PusHeader:
-    if spare_field_size < 0 or spare_field_size % 8:
-        raise ValueError("spare_field_size must be a non-negative multiple of 8 bits")
+    """
+    Add the PUS telemetry and telecommand secondary headers to a system.
 
-    if tco_service is not None and not isinstance(tco_service, str):
-        raise ValueError("tco_service must be a string or None")
-    tco_service = (tco_service.strip() or None) if tco_service else None
+    The system's ``mission_apids`` must map the label ``TIME_APID`` to APID
+    0, the APID of the spacecraft time packets, and no other label to APID
+    0. Otherwise ``ValueError`` is raised.
 
+    :param cuctime_fields:
+        CUC layout and epoch of the packet time. The header decodes it
+        without a time correlation service.
+    :param explicit_pfield:
+        ``True`` if the P-field precedes the packet time in the packet, both
+        in the TM secondary header and in the spacecraft time packets.
+    :param tm_spare_bits:
+        Width of the spare field after the time in the TM secondary header.
+    :param tc_spare_bits:
+        Width of the spare field after the source ID in the TC secondary
+        header. The base command fills it with zero bits. A generator that
+        places the spare itself, for example as arguments in some commands
+        and zero bits in the others, passes ``0`` and adds the spare as the
+        first entries of each command. ``PusHeader.tc_spare_bits`` is then
+        ``0``: the generator keeps the mission's TC spare width itself.
+    :param spare_field_size:
+        Deprecated. Sets both ``tm_spare_bits`` and ``tc_spare_bits``.
+    """
+    if spare_field_size is not None:
+        warnings.warn(
+            "spare_field_size is deprecated. Use tm_spare_bits and "
+            "tc_spare_bits instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if tm_spare_bits or tc_spare_bits:
+            raise ValueError(
+                "spare_field_size cannot be combined with tm_spare_bits or "
+                "tc_spare_bits"
+            )
+        tm_spare_bits = spare_field_size
+        tc_spare_bits = spare_field_size
+
+    _check_spare_bits("tm_spare_bits", tm_spare_bits)
+    _check_spare_bits("tc_spare_bits", tc_spare_bits)
+    _check_time_apid(system)
+
+    # The packet time is an absolute time (ECSS-E-ST-70-41C clause 7.3.10).
+    # Its P-field is implicit or explicit (Table 7-10, PFC 0 or 3 to 46), as
+    # declared for the mission (clauses 7.4.3.1j and 6.9.4.2b).
+    time_codec = CucTimeCodec(cuctime_fields, explicit_pfield=explicit_pfield)
     basic_bytes, fractional_bytes = cuctime_fields.byte_sizes
-    time_bits = 8 * (basic_bytes + fractional_bytes)
+    time_bits = time_codec.bits
 
     ccsds_header: CcsdsHeader = add_ccsds_header(system)
     ccsds_header_bits = ccsds_header.tm_container.bits
     assert ccsds_header_bits is not None
-
-    apids: dict[str, str] = json.loads(system.extra.get("mission_apids"))
 
     pus_tm_version = IntegerParameter(
         system=system,
@@ -168,10 +239,24 @@ def add_pus_header(
         signed=False,
         encoding=IntegerEncoding(bits=8),
     )
-    basic_time_member = IntegerMember(
-        name="basic_time", signed=False, encoding=IntegerEncoding(bits=8 * basic_bytes)
+
+    # Raw view of the time field, overlaid by the decoded onboard_cuctime.
+    time_members = []
+    if explicit_pfield:
+        time_members.append(
+            IntegerMember(name="pfield", signed=False, encoding=uint8_t)
+        )
+        if cuctime_fields.pfield_contd is not None:
+            time_members.append(
+                IntegerMember(name="pfield_contd", signed=False, encoding=uint8_t)
+            )
+    time_members.append(
+        IntegerMember(
+            name="basic_time",
+            signed=False,
+            encoding=IntegerEncoding(bits=8 * basic_bytes),
+        )
     )
-    time_members = [basic_time_member]
     if fractional_bytes:
         time_members.append(
             IntegerMember(
@@ -185,26 +270,15 @@ def add_pus_header(
         name="absolute_time",
         members=time_members,
     )
-    time_decoder_config = {
-        "type": "CUC",
-        "epoch": cuctime_fields.epoch.name,
-        "pField": cuctime_fields.pfield,
-    }
-    if cuctime_fields.pfield_contd is not None:
-        time_decoder_config["pFieldCont"] = cuctime_fields.pfield_contd
-    if tco_service:
-        time_decoder_config["tcoService"] = tco_service
     onboard_cuctime = AbsoluteTimeParameter(
         system=system,
         name="onboard_cuctime",
-        encoding=BinaryTimeEncoding(
-            bits=time_bits,
-            decoder=UnnamedJavaAlgorithm(
-                java=f"org.yamcs.algo.TimeBinaryDecoder({json.dumps(time_decoder_config)})"
-            ),
-        ),
+        encoding=time_codec.parameter_encoding(),
     )
 
+    # Spacecraft time packets have no secondary header (clause 7.4.3.1a). They
+    # carry the rate exponential value and the spacecraft time (clause
+    # 8.9.2.2, Figure 8-89).
     Container(
         system=system,
         name="pus_time_packet",
@@ -214,30 +288,32 @@ def add_pus_header(
         entries=[
             ParameterEntry(rate_exponent),
             ParameterEntry(absolute_time),
-            ParameterEntry(
-                onboard_cuctime, offset=-time_bits
-            ),
+            ParameterEntry(onboard_cuctime, offset=-time_bits),
         ],
-        condition=EqExpression(
-            ref=ccsds_header.tm_apid,
-            value=next((k for k, v in apids.items() if int(v) == 0), TIME_APID),
-        ),
+        condition=EqExpression(ref=ccsds_header.tm_apid, value=TIME_APID),
     )
-    tm_spare_entries = []
-    tc_spare_entries = []
-    if spare_field_size:
-        spare_field = BinaryParameter(system=system, name="spare_field", encoding=BinaryEncoding(bits=spare_field_size))
-        tm_spare_entries.append(ParameterEntry(spare_field))
-        tc_spare_entries.append(
-            FixedValueEntry(name="spare_field", binary=bytes(spare_field_size // 8), bits=spare_field_size)
-        )
 
+    tm_spare_entries = []
+    if tm_spare_bits:
+        spare_field = BinaryParameter(
+            system=system,
+            name="spare_field",
+            encoding=BinaryEncoding(bits=tm_spare_bits),
+        )
+        tm_spare_entries.append(ParameterEntry(spare_field))
+
+    # TM packet secondary header (clause 7.4.3.1b, Figure 7-7).
     pus_tm_nontime_container = Container(
         system=system,
         name="pus_space_packet",
         abstract=True,
         base=ccsds_header.tm_container,
-        bits=ccsds_header_bits + (PUS_SECONDARY_HEADER_SIZE * 8) + time_bits + spare_field_size,
+        bits=(
+            ccsds_header_bits
+            + PUS_SECONDARY_HEADER_SIZE * 8
+            + time_bits
+            + tm_spare_bits
+        ),
         entries=[
             ParameterEntry(pus_tm_version),
             ParameterEntry(pus_spacecraft_time_reference_status_member),
@@ -245,15 +321,10 @@ def add_pus_header(
             ParameterEntry(pus_message_type_counter),
             ParameterEntry(pus_tm_destination_id),
             ParameterEntry(absolute_time),
-            ParameterEntry(
-                onboard_cuctime, offset=-time_bits
-            ),
+            ParameterEntry(onboard_cuctime, offset=-time_bits),
             *tm_spare_entries,
         ],
-        condition=NeExpression(
-            ref=ccsds_header.tm_apid,
-            value=next((k for k, v in apids.items() if int(v) == 0), TIME_APID),
-        ),
+        condition=NeExpression(ref=ccsds_header.tm_apid, value=TIME_APID),
     )
 
     pus_tm_service_type = ParameterMember(
@@ -307,6 +378,17 @@ def add_pus_header(
         name="pus_source_id", signed=False, encoding=uint16_t, default=0
     )
 
+    tc_spare_entries = []
+    if tc_spare_bits:
+        tc_spare_entries.append(
+            FixedValueEntry(
+                name="spare_field",
+                binary=bytes(tc_spare_bits // 8),
+                bits=tc_spare_bits,
+            )
+        )
+
+    # TC packet secondary header (clause 7.4.4.1b, Figure 7-9).
     pus_tc_command = Command(
         system=system,
         name="pus_space_packet",
@@ -358,6 +440,7 @@ def add_pus_header(
         pus_tc_source_id,
         pus_tc_command,
         cuctime_fields=cuctime_fields,
-        tco_service=tco_service,
-        spare_field_size=spare_field_size,
+        time_codec=time_codec,
+        tm_spare_bits=tm_spare_bits,
+        tc_spare_bits=tc_spare_bits,
     )
