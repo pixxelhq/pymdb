@@ -2445,8 +2445,15 @@ class XTCEGenerator:
             else:
                 val_el.text = data_type.zero_string_value
         elif isinstance(data_type, EnumeratedDataType) and isinstance(value, int):
-            if value:
+            # Yamcs reads the value as a label when useCalibratedValue is
+            # true, and as a raw integer when it is false. So an integer is
+            # written as its label only for a calibrated comparison. Zero is
+            # a value like any other. An IntEnum or a bool is an integer too:
+            # a raw comparison gets its number, not its name or "true".
+            if calibrated:
                 val_el.text = data_type.label_for(value)
+            else:
+                val_el.text = str(int(value))
 
     def add_packet_entry_list(self, parent: ET.Element, container: Container):
         el = ET.SubElement(parent, "EntryList")

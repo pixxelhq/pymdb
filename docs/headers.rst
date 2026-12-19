@@ -153,12 +153,11 @@ telemetry and telecommand secondary headers (ECSS-E-ST-70-41C clauses
 7.4.3.1 and 7.4.4.1) on top of the CCSDS helper. It therefore uses the same
 JSON ``mission_apids`` configuration. Reserve APID 0 for the spacecraft time
 packets and label it ``Time`` (``pus.TIME_APID``): the time packet container
-is selected by that label, whatever other names the configuration uses. The
-remaining APIDs are treated as ordinary PUS packets. ``add_pus_header``
-raises ``ValueError``, before it adds anything to the system, when
-``mission_apids`` does not map ``Time`` to APID 0 or maps another label to
-APID 0: Yamcs would accept the configuration, but the time packet container
-would never match.
+is selected by that label, whatever other names the configuration uses.
+``add_pus_header`` raises ``ValueError``, before it adds anything to the
+system, when ``mission_apids`` does not map ``Time`` to APID 0 or maps
+another label to APID 0: Yamcs would accept the configuration, but the time
+packet container would never match.
 
 .. note::
 
@@ -229,6 +228,60 @@ rejected. Only one extension octet is supported, with its reserved low bits zero
 The current Yamcs-compatible profile supports up to six basic bytes, three
 fractional bytes, and eight total time-value bytes. Layouts beyond those limits
 raise ``ValueError`` instead of generating unsupported encodings.
+
+Packet conditions
+-----------------
+
+Every telemetry packet has a secondary header, except the spacecraft time
+packets (ECSS-E-ST-70-41C clause 7.4.3.1a). The two telemetry containers
+follow the secondary header flag of the CCSDS primary header:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Container
+     - Condition
+   * - ``pus_time_packet``
+     - ``apid == Time`` and ``secondary_header == NotPresent``
+   * - ``pus_space_packet``
+     - ``secondary_header == Present``, on any APID
+
+A packet without a secondary header on an APID other than 0 matches neither
+container. Such a packet is not a PUS packet: for example a CFDP PDU sent in
+a space packet without a secondary header, or an idle packet. Its first
+octets are not decoded as a PUS secondary header.
+
+This is the rule of the Yamcs ``PusPacketPreprocessor``: a packet without a
+secondary header is a time packet on APID 0 and is dropped on any other
+APID. Because the containers carry the rule themselves, a link with another
+preprocessor, such as ``GenericPacketPreprocessor`` on a CFDP virtual
+channel, decodes packets in the same way. A PUS packet sent from APID 0 with
+a secondary header is a PUS packet, not a time packet.
+
+To identify your own packets, derive from ``pus_space_packet`` and add the
+APID and message type:
+
+.. code-block:: python
+
+   Y.Container(
+       system=spacecraft,
+       name="are_you_alive_report",
+       base=pus_header.pus_tm_nontime_container,
+       condition=Y.all_of(
+           Y.eq(pus_header.ccsds_header.tm_apid, "PUS"),
+           Y.eq(pus_header.pus_tm_service_type, 17),
+           Y.eq(pus_header.pus_tm_subservice_type, 2),
+       ),
+   )
+
+.. note::
+
+   Earlier versions selected ``pus_space_packet`` by ``apid != Time`` and
+   ``pus_time_packet`` by ``apid == Time`` alone. A non-PUS packet on another
+   APID, such as a CFDP packet, was then decoded as PUS telemetry, and a PUS
+   packet on APID 0 was decoded as a time packet. A simulator or test tool
+   that sends PUS telemetry must now set the secondary header flag.
 
 Implicit or explicit P-field
 ----------------------------
