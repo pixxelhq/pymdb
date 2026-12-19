@@ -1,5 +1,6 @@
 import json
 import warnings
+from xml.etree import ElementTree as ET
 
 import pytest
 
@@ -43,18 +44,145 @@ def _time_packet(header: pus.PusHeader) -> Y.Container:
     return header.pus_tm_nontime_container.system.find_container("pus_time_packet")
 
 
-# Time packet APID
+# Packet conditions (ECSS-E-ST-70-41C clause 7.4.3.1a)
 
 
-def test_the_time_packet_is_selected_by_the_time_label():
-    # APID 0 must be labelled TIME_APID; no other label is looked up.
-    system = Y.System(
-        "Spacecraft",
-        extra={"mission_apids": '{"Time": "0", "PUS": "1"}'},
+def _comparisons(expression) -> list[tuple[str, str, object]]:
+    # Flattens a condition into (member path, operator, value) triples.
+    if isinstance(expression, Y.AndExpression):
+        triples = []
+        for sub in expression.expressions:
+            triples.extend(_comparisons(sub))
+        return triples
+    if isinstance(expression, Y.EqExpression):
+        return [(str(expression.ref), "==", expression.value)]
+    if isinstance(expression, Y.NeExpression):
+        return [(str(expression.ref), "!=", expression.value)]
+    raise AssertionError(f"Unexpected expression {expression!r}")
+
+
+def _matches(expression, packet: dict[str, str]) -> bool:
+    # Evaluates a condition on calibrated values, the way Yamcs compares a
+    # label: equal strings match. `packet` maps member paths to labels.
+    if isinstance(expression, Y.AndExpression):
+        for sub in expression.expressions:
+            if not _matches(sub, packet):
+                return False
+        return True
+    actual = packet[str(expression.ref)]
+    if isinstance(expression, Y.EqExpression):
+        return actual == expression.value
+    if isinstance(expression, Y.NeExpression):
+        return actual != expression.value
+    raise AssertionError(f"Unexpected expression {expression!r}")
+
+
+def test_the_time_packet_is_on_the_time_apid_without_a_secondary_header():
+    header = _header()
+    condition = _time_packet(header).condition
+    assert _comparisons(condition) == [
+        ("ccsds_packet_id/apid", "==", pus.TIME_APID),
+        ("ccsds_packet_id/secondary_header", "==", "NotPresent"),
+    ]
+    assert condition.expressions[1].ref is header.ccsds_header.tm_secondary_header
+
+
+def test_a_pus_packet_is_any_packet_with_a_secondary_header():
+    header = _header()
+    condition = header.pus_tm_nontime_container.condition
+    # The APID is not part of the condition.
+    assert _comparisons(condition) == [
+        ("ccsds_packet_id/secondary_header", "==", "Present"),
+    ]
+    assert condition.ref is header.ccsds_header.tm_secondary_header
+
+
+@pytest.mark.parametrize(
+    "apid, secondary_header, expected",
+    [
+        # A spacecraft time packet.
+        ("Time", "NotPresent", "pus_time_packet"),
+        # A PUS packet sent from APID 0 is a PUS packet, not a time packet.
+        ("Time", "Present", "pus_space_packet"),
+        # An ordinary PUS packet.
+        ("PUS", "Present", "pus_space_packet"),
+        # An APID missing from mission_apids calibrates to UNDEF.
+        ("UNDEF", "Present", "pus_space_packet"),
+        # Packets without a secondary header on another APID, such as CFDP
+        # PDUs or idle packets, are not PUS packets. Yamcs'
+        # PusPacketPreprocessor drops them; the MDB decodes no PUS field.
+        ("PUS", "NotPresent", None),
+        ("UNDEF", "NotPresent", None),
+    ],
+)
+def test_packets_are_sorted_like_the_yamcs_pus_preprocessor(
+    apid, secondary_header, expected
+):
+    header = _header()
+    packet = {
+        "ccsds_packet_id/apid": apid,
+        "ccsds_packet_id/secondary_header": secondary_header,
+    }
+    containers = {
+        "pus_time_packet": _time_packet(header),
+        "pus_space_packet": header.pus_tm_nontime_container,
+    }
+    matched = []
+    for name, container in containers.items():
+        if _matches(container.condition, packet):
+            matched.append(name)
+    if expected is None:
+        assert matched == []
+    else:
+        assert matched == [expected]
+
+
+def _restriction(document: ET.Element, container_name: str) -> tuple[str, list]:
+    # Returns the kind of the container's restriction (a single Condition or
+    # ANDedConditions) and its comparisons, in document order.
+    namespace = document.tag[1 : document.tag.index("}")]
+    ns = {"x": namespace}
+    for container in document.iter(f"{{{namespace}}}SequenceContainer"):
+        if container.attrib["name"] != container_name:
+            continue
+        expression = container.find(
+            "x:BaseContainer/x:RestrictionCriteria/x:BooleanExpression", ns
+        )
+        assert expression is not None and len(expression) == 1
+        kind = expression[0].tag.replace(f"{{{namespace}}}", "")
+        comparisons = []
+        for condition in expression.iter(f"{{{namespace}}}Condition"):
+            ref = condition.find("x:ParameterInstanceRef", ns)
+            comparisons.append(
+                (
+                    ref.attrib["parameterRef"],
+                    ref.attrib["useCalibratedValue"],
+                    condition.find("x:ComparisonOperator", ns).text,
+                    condition.find("x:Value", ns).text,
+                )
+            )
+        return kind, comparisons
+    raise AssertionError(f"No container {container_name}")
+
+
+@pytest.mark.parametrize("xtce_format", ["xtce-1.2", "xtce-1.3"])
+def test_the_exported_conditions_check_the_secondary_header_flag(xtce_format):
+    system = _header().pus_tm_nontime_container.system
+    document = ET.fromstring(system.dumps(format=xtce_format))
+    assert _restriction(document, "pus_time_packet") == (
+        "ANDedConditions",
+        [
+            ("ccsds_packet_id/apid", "true", "==", "Time"),
+            ("ccsds_packet_id/secondary_header", "true", "==", "NotPresent"),
+        ],
     )
-    pus.add_pus_header(system, pus.CucTime(epoch=Y.Epoch.UNIX, pfield=46))
-    assert system.find_container("pus_time_packet").condition.value == pus.TIME_APID
-    assert system.find_container("pus_space_packet").condition.value == pus.TIME_APID
+    assert _restriction(document, "pus_space_packet") == (
+        "Condition",
+        [("ccsds_packet_id/secondary_header", "true", "==", "Present")],
+    )
+
+
+# Time packet APID
 
 
 @pytest.mark.parametrize(
@@ -71,6 +199,7 @@ def test_the_time_packet_is_selected_by_the_time_label():
     ],
 )
 def test_apid_0_must_be_labelled_time_and_nothing_else(apids):
+    # APID 0 must be labelled TIME_APID; no other label is looked up.
     system = Y.System("Spacecraft", extra={"mission_apids": apids})
     with pytest.raises(ValueError, match="APID 0"):
         pus.add_pus_header(system, pus.CucTime(epoch=Y.Epoch.UNIX, pfield=46))

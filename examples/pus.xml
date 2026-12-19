@@ -234,9 +234,9 @@ The first 6 bytes of a Space Packet are known as the
           <RestrictionCriteria>
             <BooleanExpression>
               <Condition>
-                <ParameterInstanceRef parameterRef="ccsds_packet_id/apid" useCalibratedValue="true"/>
-                <ComparisonOperator>!=</ComparisonOperator>
-                <Value>Time</Value>
+                <ParameterInstanceRef parameterRef="ccsds_packet_id/secondary_header" useCalibratedValue="true"/>
+                <ComparisonOperator>==</ComparisonOperator>
+                <Value>Present</Value>
               </Condition>
             </BooleanExpression>
           </RestrictionCriteria>
@@ -268,11 +268,18 @@ The first 6 bytes of a Space Packet are known as the
         <BaseContainer containerRef="ccsds_space_packet">
           <RestrictionCriteria>
             <BooleanExpression>
-              <Condition>
-                <ParameterInstanceRef parameterRef="ccsds_packet_id/apid" useCalibratedValue="true"/>
-                <ComparisonOperator>==</ComparisonOperator>
-                <Value>Time</Value>
-              </Condition>
+              <ANDedConditions>
+                <Condition>
+                  <ParameterInstanceRef parameterRef="ccsds_packet_id/apid" useCalibratedValue="true"/>
+                  <ComparisonOperator>==</ComparisonOperator>
+                  <Value>Time</Value>
+                </Condition>
+                <Condition>
+                  <ParameterInstanceRef parameterRef="ccsds_packet_id/secondary_header" useCalibratedValue="true"/>
+                  <ComparisonOperator>==</ComparisonOperator>
+                  <Value>NotPresent</Value>
+                </Condition>
+              </ANDedConditions>
             </BooleanExpression>
           </RestrictionCriteria>
         </BaseContainer>

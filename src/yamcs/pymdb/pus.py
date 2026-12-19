@@ -26,10 +26,10 @@ from yamcs.pymdb.encodings import (
     BinaryEncoding,
 )
 from yamcs.pymdb.expressions import (
+    AndExpression,
     ParameterMember,
     EqExpression,
     ArgumentMember,
-    NeExpression,
 )
 from yamcs.pymdb.onboard_time import CucTime, CucTimeCodec
 from yamcs.pymdb.parameters import (
@@ -123,8 +123,7 @@ def _check_time_apid(system: System) -> None:
     # The time packet container is selected by the APID label TIME_APID,
     # which must name APID 0. Yamcs does not check a comparison value against
     # the APID enumeration, so any other mapping would give a time packet
-    # container that never matches, and time packets would be decoded as
-    # ordinary PUS packets.
+    # container that never matches, and time packets would not be decoded.
     apids = json.loads(system.extra.get("mission_apids"))
     labels_on_apid_0 = []
     for label, apid in apids.items():
@@ -152,6 +151,12 @@ def add_pus_header(
     The system's ``mission_apids`` must map the label ``TIME_APID`` to APID
     0, the APID of the spacecraft time packets, and no other label to APID
     0. Otherwise ``ValueError`` is raised.
+
+    The containers follow the secondary header flag of the CCSDS primary
+    header (ECSS-E-ST-70-41C clause 7.4.3.1a). ``pus_time_packet`` matches a
+    packet on APID 0 without a secondary header. ``pus_space_packet`` matches
+    a packet with a secondary header, on any APID. A packet without a
+    secondary header on another APID matches neither.
 
     :param cuctime_fields:
         CUC layout and epoch of the packet time. The header decodes it
@@ -279,6 +284,14 @@ def add_pus_header(
     # Spacecraft time packets have no secondary header (clause 7.4.3.1a). They
     # carry the rate exponential value and the spacecraft time (clause
     # 8.9.2.2, Figure 8-89).
+    #
+    # A packet is a time packet when it is on APID 0 and its secondary header
+    # flag is clear. Every other TM packet has a secondary header (clause
+    # 7.4.3.1a). The Yamcs PusPacketPreprocessor applies the same rule: a
+    # packet without a secondary header is a time packet on APID 0 and is
+    # dropped on any other APID. The conditions below apply the rule in the
+    # MDB too, so links with another preprocessor decode the same way.
+    secondary_header = ccsds_header.tm_secondary_header
     Container(
         system=system,
         name="pus_time_packet",
@@ -290,7 +303,10 @@ def add_pus_header(
             ParameterEntry(absolute_time),
             ParameterEntry(onboard_cuctime, offset=-time_bits),
         ],
-        condition=EqExpression(ref=ccsds_header.tm_apid, value=TIME_APID),
+        condition=AndExpression(
+            EqExpression(ref=ccsds_header.tm_apid, value=TIME_APID),
+            EqExpression(ref=secondary_header, value="NotPresent"),
+        ),
     )
 
     tm_spare_entries = []
@@ -302,7 +318,11 @@ def add_pus_header(
         )
         tm_spare_entries.append(ParameterEntry(spare_field))
 
-    # TM packet secondary header (clause 7.4.3.1b, Figure 7-7).
+    # TM packet secondary header (clause 7.4.3.1b, Figure 7-7). The container
+    # admits only packets with the secondary header flag set, on any APID.
+    # Packets without a secondary header stay out of the PUS tree: time
+    # packets, idle packets, and other non-PUS packets such as CFDP PDUs sent
+    # in space packets without a secondary header.
     pus_tm_nontime_container = Container(
         system=system,
         name="pus_space_packet",
@@ -324,7 +344,7 @@ def add_pus_header(
             ParameterEntry(onboard_cuctime, offset=-time_bits),
             *tm_spare_entries,
         ],
-        condition=NeExpression(ref=ccsds_header.tm_apid, value=TIME_APID),
+        condition=EqExpression(ref=secondary_header, value="Present"),
     )
 
     pus_tm_service_type = ParameterMember(

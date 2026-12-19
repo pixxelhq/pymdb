@@ -90,3 +90,27 @@ This matters chiefly in container conditions on parameters that have a
 calibrator or enumeration: comparing raw values spares Yamcs the
 calibration during packet identification, and lets you match wire-level
 constants directly.
+
+For an enumerated parameter or member, an integer ``value`` is written as
+its label when ``calibrated`` is true, including the value 0, because Yamcs
+reads the value of a calibrated comparison as a label. When ``calibrated``
+is false the integer is written as a number, because Yamcs then reads a raw
+integer. An ``IntEnum`` member or a ``bool`` counts as an integer. A string
+``value`` is written as given, so with ``calibrated=False`` pass the
+integer, not the label:
+
+.. code-block:: python
+
+   mode = Y.EnumeratedParameter(
+       system=spacecraft,
+       name="mode",
+       choices=[(0, "IDLE"), (1, "BUSY")],
+       encoding=Y.uint8_t,
+   )
+
+   Y.eq(mode, 0)                    # <Value>IDLE</Value>, calibrated
+   Y.eq(mode, "IDLE")               # <Value>IDLE</Value>, calibrated
+   Y.eq(mode, 0, calibrated=False)  # <Value>0</Value>, raw
+
+An integer that is not one of the choices raises ``KeyError`` when the
+system is exported with ``calibrated`` true.
